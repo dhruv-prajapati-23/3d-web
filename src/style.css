@@ -504,12 +504,6 @@ body,
   display: none !important;
 }
 
-.cinematic-btn {
-  color: #17130c;
-  background: linear-gradient(135deg, #f3dfb8, #d2a45b);
-  border-color: rgba(243, 223, 184, 0.8);
-}
-
 .cinematic-status {
   position: fixed;
   left: 50%;

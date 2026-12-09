@@ -446,12 +446,12 @@ function init() {
       renderer.setPixelRatio(1);
       renderer.shadowMap.enabled = false;
       bloomPass.enabled = false;
-      renderer.setSize(800, 450, false);
+      renderer.setSize(1280, 720, false);
       canvas.style.width = '100vw';
       canvas.style.height = '100vh';
       composer.setPixelRatio(1);
-      composer.setSize(800, 450);
-      bloomPass.setSize(800, 450);
+      composer.setSize(1280, 720);
+      bloomPass.setSize(1280, 720);
       fixtureSlots.forEach((slot, index) => { slot.visible = index < 4; });
       camera.aspect = 16 / 9;
       camera.updateProjectionMatrix();
@@ -482,33 +482,24 @@ function init() {
   hudControls = setupHUD(
     controller,
     setLightingMode,
-    () => cinematicTour?.start(),
     () => cinematicTour?.cancel()
   );
   cinematicTour = createCinematicTour({
     canvas,
     renderer,
-    composer,
     camera,
-    bloomPass,
     controller,
-    setLightingMode,
+    setLightingMode: setCinematicMood,
     setRenderQuality,
     onStatus: (message, progress) => hudControls.setCinematicStatus(message, progress)
   });
 
-  let cinematicShowcase = null;
-  if (import.meta.env.DEV) {
-    import('./cinematic/cinematicShowcase.js').then(({ createCinematicShowcase }) => {
-      cinematicShowcase = createCinematicShowcase({ canvas, renderer, composer, bloomPass, camera, controller, setLightingMode: setCinematicMood });
-      window.addEventListener('keydown', (event) => {
-        if (event.shiftKey && event.code === 'KeyR' && !event.repeat) {
-          event.preventDefault();
-          void cinematicShowcase.start();
-        }
-      });
-    });
-  }
+  window.addEventListener('keydown', (event) => {
+    if (event.shiftKey && event.code === 'KeyR' && !event.repeat) {
+      event.preventDefault();
+      void cinematicTour.start();
+    }
+  });
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
@@ -535,7 +526,6 @@ function init() {
       for (const fn of registry.animatedItems) fn(elapsed, dt);
     }
     cinematicTour.update(dt);
-    cinematicShowcase?.update(dt);
     updateCinematicMood(dt);
 
     assignFixtureSlots(camera.position, lightScale);

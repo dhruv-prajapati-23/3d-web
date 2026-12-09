@@ -17,6 +17,7 @@ import {
   createRealMirror
 } from './furnitureHelpers.js';
 import {
+  addModernFan,
   buildBaseboards,
   buildCeilingProfileDesign,
   buildCeramicVase,
@@ -33,8 +34,7 @@ import {
   buildWallSconce,
   buildWallSwitches,
   buildWallWashCove,
-  buildWickerPendant,
-  addModernFan
+  buildWickerPendant
 } from './propsHelpers.js';
 
 /**
@@ -140,9 +140,8 @@ export function buildFloor1(scene, mats, registry) {
   // 4. DRG. ROOM 12'-6" x 16'-3" (X: +0.14..+3.90, Z: -0.24..+3.65 — clears Stairwell `-0.24`!)
   // =========================================================================
   buildCoveCeiling(root, 2.02, yCeil, 1.7, 3.4, 3.7, mats, { inset: 0.35, depth: 0.12 });
-  buildChandelier(root, 2.02, yCeil, 1.35, mats, 'ring');
-  addModernFan(root, 2.02, yCeil - 0.02, 2.65, mats, mats.walnut, mats.brushedGold, registry);
-
+  buildChandelier(root, 2.95, yCeil, 1.45, mats, 'ring');
+  addModernFan(root, 1.25, yCeil - 0.02, 1.75, mats, mats.walnut, mats.brushedGold, registry, 1.85);
   // Damask Contrast Rug + Cream Border + Gold Hourglass Glass Table (`0.79m` walkway between Sofa & Table!)
   addRoundedBox(root, 2.35, 0.012, 2.55, 2.25, yFloor + 0.006, 1.6, mats.rugBeige, { radius: 0.008, castShadow: false });
   addRoundedBox(root, 1.85, 0.008, 2.05, 2.25, yFloor + 0.015, 1.6, mats.patternRug, { radius: 0.004, castShadow: false });

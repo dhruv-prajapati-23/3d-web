@@ -1,56 +1,360 @@
-import { TOUR_SPOTS } from '../player/firstPersonController.js';
+import * as THREE from 'three';
 import { getRoomLabel } from '../world/collisionSystem.js';
 
-const OUTPUT_WIDTH = 800;
-const OUTPUT_HEIGHT = 450;
-const TOUR_FRAME_RATE = 24;
+const OUTPUT_WIDTH = 1280;
+const OUTPUT_HEIGHT = 720;
+const TOUR_FRAME_RATE = 30;
+const VIDEO_BITRATE = 8_000_000;
+const AUDIO_BITRATE = 192_000;
 
-const EXPECTED_LABELS = {
-  'ext-front': 'Front Elevation',
-  'ext-parking': 'Car Parking',
-  'ext-wash': 'West Wash Area',
-  'gf-otta': 'Front Entrance Verandah',
-  'gf-drg': 'Drawing Room',
-  'gf-kitchen': 'Kitchen & Dining',
-  'gf-bed': 'Ground Bedroom',
-  'gf-toilet': 'Spa Bathroom',
-  'ff-lobby': 'Stair Lobby',
-  'ff-mbed-r': 'Rear Master Bedroom',
-  'ff-dress-r': 'Rear Dressing Room',
-  'ff-mbed-f': 'Front Master Bedroom',
-  'ff-dress-f': 'Front Dressing Room',
-  'ff-balcony': 'Front Lounge Balcony',
-  'rf-terrace': 'Open Pergola Lounge',
-  'rf-skydeck': 'Roof Sky Deck'
+// Deliberately slow character movement speeds for silky-smooth recording.
+const WALK_SPEED = 0.68;
+const STAIR_SPEED = 0.54;
+const MOOD_FADE_SECONDS = 2.4;
+const MAX_FRAME_DT = 0.04;
+
+const MOOD_LABELS = {
+  golden: 'Golden Hour',
+  day: 'Daylight',
+  night: 'Night LED'
 };
 
-function easeInOut(t) {
-  return t * t * (3 - 2 * t);
+// Unscaled house coordinates following the exact doorway & stair path:
+// Entrance Steps -> Hall -> Kitchen -> Ground Bedroom -> Ground Bathroom -> Stair
+// -> 2F Bedroom 1 -> Balcony -> 2F Bathroom 1 -> 2F Bedroom 2 -> 2F Bathroom 2 -> Terrace Stair -> Terrace
+const START_POSITION = [-4.15, 0.0, 3.38];
+
+const WALKTHROUGH_STOPS = [
+  {
+    id: 'entrance-steps',
+    label: 'Entrance Steps & Verandah',
+    expected: 'Exterior',
+    position: [-3.52, 0.14, 3.18],
+    lookAt: [-0.85, 1.48, 3.12],
+    dwellSeconds: 7.5,
+    mood: 'golden',
+    midMood: 'day',
+    panAngle: 0.28,
+    routeIn: []
+  },
+  {
+    id: 'hall',
+    label: 'Hall & Drawing Room',
+    expected: 'Drawing Room',
+    position: [1.85, 0.3, 2.95],
+    lookAt: [2.35, 1.55, 1.35],
+    dwellSeconds: 7.5,
+    mood: 'golden',
+    panAngle: 0.36,
+    routeIn: [
+      [-3.15, 0.3, 3.16],
+      [-1.5, 0.3, 3.1],
+      [-0.45, 0.3, 3.06],
+      [0.088, 0.3, 3.06],
+      [0.85, 0.3, 3.05]
+    ]
+  },
+  {
+    id: 'kitchen',
+    label: 'Kitchen & Dining',
+    expected: 'Kitchen & Dining',
+    position: [-1.25, 0.3, 0.95],
+    lookAt: [-2.35, 1.45, 1.15],
+    dwellSeconds: 7.5,
+    mood: 'day',
+    panAngle: 0.38,
+    routeIn: [
+      [1.45, 0.3, 2.15],
+      [1.45, 0.3, 0.65],
+      [0.65, 0.3, 0.45],
+      [0.088, 0.3, 0.48],
+      [-0.55, 0.3, 0.68]
+    ]
+  },
+  {
+    id: 'ground-bedroom',
+    label: 'Ground Floor Bedroom',
+    expected: 'Ground Bedroom',
+    position: [-0.65, 0.3, -2.05],
+    lookAt: [-2.15, 1.4, -2.65],
+    dwellSeconds: 7.5,
+    mood: 'night',
+    panAngle: 0.34,
+    routeIn: [
+      [-0.55, 0.3, 0.68],
+      [0.088, 0.3, 0.48],
+      [0.55, 0.3, 0.25],
+      [0.55, 0.3, -1.7],
+      [0.088, 0.3, -1.7],
+      [-0.35, 0.3, -1.75]
+    ]
+  },
+  {
+    id: 'ground-bathroom',
+    label: 'Ground Floor Bathroom',
+    expected: 'Spa Bathroom',
+    position: [2.05, 0.3, -3.15],
+    lookAt: [3.05, 1.45, -3.35],
+    dwellSeconds: 7.0,
+    mood: 'golden',
+    panAngle: 0.3,
+    routeIn: [
+      [-0.35, 0.3, -1.75],
+      [0.088, 0.3, -1.7],
+      [0.65, 0.3, -1.85],
+      [0.72, 0.3, -3.15],
+      [1.16, 0.3, -3.15],
+      [1.65, 0.3, -3.15]
+    ]
+  },
+  {
+    id: 'ground-stair',
+    label: 'Grand Staircase',
+    expected: 'U-Turn Stairwell',
+    position: [3.42, 1.925, -1.55],
+    lookAt: [1.85, 2.65, -1.05],
+    dwellSeconds: 6.5,
+    mood: 'day',
+    panAngle: 0.32,
+    isStair: true,
+    routeIn: [
+      [1.65, 0.3, -3.15],
+      [1.16, 0.3, -3.15],
+      [0.72, 0.3, -3.15],
+      [0.72, 0.3, -1.8],
+      [1.25, 0.3, -1.8],
+      [2.25, 1.16, -1.8],
+      [3.1, 1.925, -1.8]
+    ]
+  },
+  {
+    id: 'second-bedroom-1',
+    label: 'Second Floor Front Bedroom',
+    expected: 'Front Master Bedroom',
+    position: [1.05, 3.55, 2.05],
+    lookAt: [2.85, 4.9, 2.1],
+    dwellSeconds: 7.5,
+    mood: 'night',
+    panAngle: 0.36,
+    isStair: true,
+    routeIn: [
+      [3.35, 1.925, -0.8],
+      [2.2, 2.74, -0.8],
+      [1.25, 3.55, -0.8],
+      [0.75, 3.55, -0.8],
+      [0.74, 3.55, -0.25],
+      [0.74, 3.55, 0.019],
+      [0.78, 3.55, 0.55]
+    ]
+  },
+  {
+    id: 'balcony',
+    label: 'Second Floor Balcony',
+    expected: 'Front Lounge Balcony',
+    position: [-1.95, 3.55, 3.85],
+    lookAt: [-1.65, 4.75, 5.4],
+    dwellSeconds: 7.5,
+    mood: 'golden',
+    panAngle: 0.38,
+    routeIn: [
+      [0.85, 3.55, 3.05],
+      [0.65, 3.55, 3.45],
+      [0.164, 3.55, 3.45],
+      [-0.45, 3.55, 3.72]
+    ]
+  },
+  {
+    id: 'second-bathroom-1',
+    label: 'Second Floor Front Bathroom',
+    expected: 'Front Attached Bathroom',
+    position: [-2.55, 3.55, 1.6],
+    lookAt: [-3.45, 4.8, 1.45],
+    dwellSeconds: 7.0,
+    mood: 'day',
+    panAngle: 0.3,
+    routeIn: [
+      [-0.45, 3.55, 3.72],
+      [0.164, 3.55, 3.45],
+      [0.65, 3.55, 3.25],
+      [0.68, 3.55, 1.1],
+      [0.164, 3.55, 1.1],
+      [-0.75, 3.55, 1.6],
+      [-1.2, 3.55, 2.02],
+      [-1.58, 3.55, 2.02],
+      [-2.05, 3.55, 1.88]
+    ]
+  },
+  {
+    id: 'second-bedroom-2',
+    label: 'Second Floor Rear Bedroom',
+    expected: 'Rear Master Bedroom',
+    position: [-1.55, 3.55, -3.15],
+    lookAt: [-2.45, 4.85, -1.45],
+    dwellSeconds: 7.5,
+    mood: 'night',
+    panAngle: 0.36,
+    routeIn: [
+      [-2.05, 3.55, 1.88],
+      [-1.58, 3.55, 2.02],
+      [-0.75, 3.55, 1.6],
+      [0.164, 3.55, 1.1],
+      [0.68, 3.55, 0.9],
+      [0.74, 3.55, 0.019],
+      [0.65, 3.55, -0.35],
+      [0.164, 3.55, -0.35],
+      [-0.48, 3.55, -0.75],
+      [-0.75, 3.55, -2.55]
+    ]
+  },
+  {
+    id: 'second-bathroom-2',
+    label: 'Second Floor Rear Bathroom',
+    expected: 'Rear Attached Bathroom',
+    position: [2.75, 3.55, -3.15],
+    lookAt: [3.45, 4.8, -3.45],
+    dwellSeconds: 7.0,
+    mood: 'golden',
+    panAngle: 0.3,
+    routeIn: [
+      [-0.65, 3.55, -3.55],
+      [0.164, 3.55, -3.7],
+      [0.95, 3.55, -3.25],
+      [1.45, 3.55, -2.9],
+      [1.9, 3.55, -2.9],
+      [2.35, 3.55, -3.05]
+    ]
+  },
+  {
+    id: 'terrace-stair',
+    label: 'Terrace Staircase',
+    expected: 'Stairwell (UP / DN)',
+    position: [3.42, 5.175, -1.55],
+    lookAt: [1.85, 5.95, -1.05],
+    dwellSeconds: 6.5,
+    mood: 'day',
+    panAngle: 0.32,
+    isStair: true,
+    routeIn: [
+      [2.35, 3.55, -3.05],
+      [1.9, 3.55, -2.9],
+      [1.15, 3.55, -3.25],
+      [0.164, 3.55, -3.7],
+      [-0.55, 3.55, -3.35],
+      [-0.55, 3.55, -1.05],
+      [0.164, 3.55, -0.35],
+      [0.75, 3.55, -1.1],
+      [1.25, 3.55, -1.8],
+      [2.25, 4.41, -1.8],
+      [3.1, 5.175, -1.8]
+    ]
+  },
+  {
+    id: 'terrace',
+    label: 'Roof Terrace Lounge',
+    expected: 'Open Pergola Lounge',
+    position: [-1.55, 6.8, 0.65],
+    lookAt: [-1.65, 8.05, -2.05],
+    dwellSeconds: 8.5,
+    mood: 'night',
+    midMood: 'golden',
+    panAngle: 0.42,
+    isStair: true,
+    routeIn: [
+      [3.35, 5.175, -0.8],
+      [2.2, 5.99, -0.8],
+      [1.25, 6.8, -0.8],
+      [1.0, 6.8, -0.35],
+      [1.0, 6.8, 0.05],
+      [0.85, 6.8, 1.25],
+      [-0.75, 6.8, 1.25]
+    ]
+  }
+];
+
+function easeInOutSine(t) {
+  return -(Math.cos(Math.PI * t) - 1) / 2;
 }
 
-function shortestAngle(from, to) {
-  let delta = (to - from) % (Math.PI * 2);
-  if (delta > Math.PI) delta -= Math.PI * 2;
-  if (delta < -Math.PI) delta += Math.PI * 2;
-  return delta;
+function toWorldPoint(rawPoint, scale, eyeHeight = 0) {
+  return new THREE.Vector3(
+    rawPoint[0] * scale,
+    rawPoint[1] * scale + eyeHeight,
+    rawPoint[2] * scale
+  );
 }
 
-function setPose(controller, pose) {
-  const s = controller.registry.worldScale || 1;
-  controller.footPos.set(pose.x * s, pose.y * s, pose.z * s);
-  controller.yaw = pose.yaw;
-  controller.pitch = pose.pitch;
-  controller.velY = 0;
-  controller.onGround = true;
-  controller.syncCamera();
+/**
+ * Builds a G1-continuous path of straight segments and small corner fillets so
+ * doorway centers stay aligned while turns arc smoothly without wall clipping.
+ */
+function buildSmoothFilletedPath(points, filletRadius) {
+  const clean = [];
+  for (const pt of points) {
+    if (!clean.length || clean[clean.length - 1].distanceToSquared(pt) > 0.0004) {
+      clean.push(pt.clone());
+    }
+  }
+  const path = new THREE.CurvePath();
+  if (clean.length < 2) {
+    const p = clean[0] || new THREE.Vector3();
+    path.add(new THREE.LineCurve3(p, p.clone()));
+    return path;
+  }
+  if (clean.length === 2) {
+    path.add(new THREE.LineCurve3(clean[0], clean[1]));
+    return path;
+  }
+
+  let cursor = clean[0];
+  for (let i = 1; i < clean.length - 1; i++) {
+    const prev = clean[i - 1];
+    const curr = clean[i];
+    const next = clean[i + 1];
+    const inVec = curr.clone().sub(prev);
+    const outVec = next.clone().sub(curr);
+    const inLen = inVec.length();
+    const outLen = outVec.length();
+    const trim = Math.min(filletRadius, inLen * 0.36, outLen * 0.36);
+
+    if (trim > 0.02) {
+      const entryPt = curr.clone().addScaledVector(inVec.normalize(), -trim);
+      const exitPt = curr.clone().addScaledVector(outVec.normalize(), trim);
+      if (cursor.distanceToSquared(entryPt) > 0.0001) {
+        path.add(new THREE.LineCurve3(cursor, entryPt));
+      }
+      path.add(new THREE.QuadraticBezierCurve3(entryPt, curr, exitPt));
+      cursor = exitPt;
+    } else {
+      if (cursor.distanceToSquared(curr) > 0.0001) {
+        path.add(new THREE.LineCurve3(cursor, curr));
+      }
+      cursor = curr;
+    }
+  }
+
+  const endPt = clean[clean.length - 1];
+  if (cursor.distanceToSquared(endPt) > 0.0001) {
+    path.add(new THREE.LineCurve3(cursor, endPt));
+  }
+  return path;
+}
+
+function selectRecordingMimeType() {
+  const candidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/mp4;codecs=avc1.64002A',
+    'video/webm'
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || null;
 }
 
 export function createCinematicTour({
   canvas,
   renderer,
-  composer,
   camera,
-  bloomPass,
   controller,
   setLightingMode,
   setRenderQuality,
@@ -60,545 +364,464 @@ export function createCinematicTour({
   captureCanvas.width = OUTPUT_WIDTH;
   captureCanvas.height = OUTPUT_HEIGHT;
   const captureContext = captureCanvas.getContext('2d');
-  const spotById = new Map(TOUR_SPOTS.map((spot) => [spot.id, spot]));
 
-  let timeline = [];
-  let eventIndex = 0;
-  let eventElapsed = 0;
-  let activeEvent = null;
+  const scale = controller.registry.worldScale || 1;
+  const up = new THREE.Vector3(0, 1, 0);
+  const tmpTarget = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const tmpLookAhead = new THREE.Vector3();
+  const tmpMat = new THREE.Matrix4();
+  const targetQuat = new THREE.Quaternion();
+
+  let segments = [];
+  let segmentIndex = 0;
+  let segmentElapsed = 0;
   let active = false;
   let recording = false;
-  let preflight = false;
-  let warmup = false;
+  let finishing = false;
   let recorder = null;
+  let stream = null;
+  let chunks = [];
+  let stopResolve = null;
   let audioContext = null;
   let audioDestination = null;
   let musicTimer = null;
-  let resolveTimeline = null;
-  let rejectTimeline = null;
-  let abortReason = '';
-  let fadeAlpha = 0;
+
+  let activeMood = 'golden';
+  let visitMoodApplied = false;
+  let midMoodApplied = false;
+  let previousMood = null;
+  let previousState = null;
+  let previousDoorStates = [];
   let currentTitle = '';
-  let performanceStalls = 0;
-  let longFrames = 0;
-  let totalFrames = 0;
+  let totalDuration = 0;
+  let elapsedTotal = 0;
 
   function report(message, progress = null) {
     onStatus?.(message, progress);
   }
 
-  function validateTourStops() {
+  function validateStops() {
     const issues = [];
-    const s = controller.registry.worldScale || 1;
-    for (const stop of TOUR_SPOTS) {
-      const expected = EXPECTED_LABELS[stop.id];
-      const actual = getRoomLabel(
-        stop.x * s,
-        stop.y * s,
-        stop.z * s,
-        s
-      );
-      if (!expected || !actual.includes(expected)) issues.push(`${stop.name}: ${actual}`);
-      if (![stop.x, stop.y, stop.z, stop.yaw, stop.pitch].every(Number.isFinite)) {
-        issues.push(`${stop.name}: invalid camera coordinates`);
+    for (const stop of WALKTHROUGH_STOPS) {
+      const [x, y, z] = stop.position;
+      if (![x, y, z, ...stop.lookAt].every(Number.isFinite)) {
+        issues.push(`${stop.label}: invalid coordinates`);
+        continue;
+      }
+      const actual = getRoomLabel(x * scale, y * scale, z * scale, scale);
+      if (!actual.includes(stop.expected)) {
+        issues.push(`${stop.label}: expected ${stop.expected}, got ${actual}`);
       }
     }
     return issues;
   }
 
-  function makeTimeline(isPreflight) {
-    const t = [];
-    const scaleDuration = (seconds) => Math.max(0.06, seconds);
-    const mood = (mode) => t.push({ type: 'mood', mode, duration: scaleDuration(isPreflight ? 0.2 : 1.05) });
-    const cutTo = (spotId) => {
-      const spot = typeof spotId === 'string' ? spotById.get(spotId) : spotId;
-      if (!spot) return;
-      t.push({ type: 'cut', spot, duration: scaleDuration(isPreflight ? 0.06 : 0.7) });
-    };
-    const walkTo = (x, y, z, yaw, pitch = 0) => {
-      t.push({
+  function buildSegments() {
+    const built = [];
+    const filletRadius = 0.24 * scale;
+
+    for (let i = 0; i < WALKTHROUGH_STOPS.length; i++) {
+      const stop = WALKTHROUGH_STOPS[i];
+      const prev = i > 0 ? WALKTHROUGH_STOPS[i - 1] : null;
+      const rawPoints = prev
+        ? [prev.position, ...stop.routeIn, stop.position]
+        : [START_POSITION, stop.position];
+      const worldPoints = rawPoints.map((pt) => toWorldPoint(pt, scale, controller.eyeHeight));
+      const path = buildSmoothFilletedPath(worldPoints, filletRadius);
+      const length = path.getLength();
+      const speed = (stop.isStair ? STAIR_SPEED : WALK_SPEED) * scale;
+      const travelDuration = Math.max(i === 0 ? 1.8 : 2.2, length / speed);
+
+      built.push({
         type: 'travel',
-        pose: { x, y, z, yaw, pitch },
-        duration: scaleDuration(isPreflight ? 0.08 : 1)
+        label: stop.label,
+        path,
+        duration: travelDuration,
+        startLookAt: toWorldPoint(prev ? prev.lookAt : stop.lookAt, scale),
+        endLookAt: toWorldPoint(stop.lookAt, scale)
       });
-    };
-    const shots = (spotId) => {
-      const spot = spotById.get(spotId);
-      if (!spot) return;
-      t.push({ type: 'pan', spot, targetYaw: spot.yaw - 0.4, duration: scaleDuration(isPreflight ? 0.08 : 1.2) });
-      t.push({ type: 'pan', spot, targetYaw: spot.yaw + 0.55, duration: scaleDuration(isPreflight ? 0.08 : 1.45) });
-      t.push({ type: 'pan', spot, targetYaw: spot.yaw, duration: scaleDuration(isPreflight ? 0.08 : 1.05) });
-    };
 
-    mood('golden');
-    cutTo('ext-front');
-    shots('ext-front');
-    mood('day');
-    shots('ext-front');
-    mood('night');
-    shots('ext-front');
-    mood('day');
-    cutTo('ext-parking');
-    shots('ext-parking');
-    mood('golden');
-    cutTo('ext-wash');
-    shots('ext-wash');
-
-    // One continuous outdoor return, gate approach, porch and main entry.
-    walkTo(-3.65, 0, -1.7, 0.05);
-    walkTo(-3.65, 0, 6.0, 0.05);
-    walkTo(-1.29, 0, 6.0, 0.03);
-    walkTo(-1.29, 0, 5.2, 0.02);
-    walkTo(-1.6, 0.3, 3.16, -Math.PI / 2);
-    shots('gf-otta');
-    walkTo(0.45, 0.3, 3.05, 0.15);
-    shots('gf-drg');
-    mood('day');
-    cutTo('gf-kitchen');
-    shots('gf-kitchen');
-    cutTo('gf-bed');
-    shots('gf-bed');
-    cutTo('gf-toilet');
-    shots('gf-toilet');
-
-    // Cut to the ground-floor stair foot, then follow both real stair flights.
-    cutTo({ x: 1.25, y: 0.3, z: -1.8, yaw: 0.2, pitch: 0, name: 'Ground Staircase' });
-    walkTo(2.1, 1.05, -1.8, 0.25);
-    walkTo(3.1, 1.925, -1.8, 0.2);
-    walkTo(3.5, 1.925, -1.3, -0.6);
-    walkTo(2.4, 2.55, -0.8, -1.2);
-    walkTo(1.25, 3.55, -0.8, -1.5);
-    walkTo(0.75, 3.55, -1.2, -1.5);
-    shots('ff-lobby');
-    mood('golden');
-    for (const id of ['ff-mbed-r', 'ff-dress-r', 'ff-mbed-f', 'ff-dress-f', 'ff-balcony']) {
-      cutTo(id);
-      shots(id);
+      built.push({
+        type: 'visit',
+        stop,
+        duration: stop.dwellSeconds,
+        position: toWorldPoint(stop.position, scale, controller.eyeHeight),
+        lookAt: toWorldPoint(stop.lookAt, scale)
+      });
     }
 
-    // Rise to the accessible roof terrace, then follow the open stair to the sky deck.
-    cutTo('ff-lobby');
-    walkTo(1.25, 3.55, -1.8, 0.1);
-    walkTo(2.1, 4.3, -1.8, 0.15);
-    walkTo(3.1, 5.175, -1.8, 0.1);
-    walkTo(3.5, 5.175, -1.3, -0.5);
-    walkTo(2.4, 5.85, -0.8, -1.1);
-    walkTo(1.25, 6.8, -0.8, -1.5);
-    walkTo(-1.6, 6.8, -0.4, 0);
-    mood('night');
-    shots('rf-terrace');
-    walkTo(1.8, 6.8, 2.9, 0.3);
-    walkTo(3.26, 7.55, 2.1, 0);
-    walkTo(3.26, 8.35, 1.3, 0);
-    walkTo(3.26, 9.5, 0.12, 0);
-    cutTo('rf-skydeck');
-    shots('rf-skydeck');
-    return t;
+    return built;
   }
 
-  function openDoorsNearCamera() {
-    const s = controller.registry.worldScale || 1;
-    for (const door of controller.registry.doors) {
-      const dx = door.position.x - controller.footPos.x;
-      const dy = door.position.y - (controller.footPos.y + s);
-      const dz = door.position.z - controller.footPos.z;
-      if (dx * dx + dy * dy + dz * dz < (3.1 * s) ** 2) door.setOpen(true);
-    }
-  }
-
-  function startEvent(event) {
-    activeEvent = event;
-    eventElapsed = 0;
-    if (event.type === 'mood') {
-      fadeAlpha = 1;
-      setLightingMode(event.mode);
-      currentTitle = `Villa Lumière · ${event.mode === 'day' ? 'Daylight' : event.mode === 'night' ? 'Night LED' : 'Golden Hour'}`;
-      return;
-    }
-    if (event.type === 'cut') {
-      event.fromPose = {
-        x: controller.footPos.x,
-        y: controller.footPos.y,
-        z: controller.footPos.z,
-        yaw: controller.yaw,
-        pitch: controller.pitch
-      };
-      event.applied = false;
-      fadeAlpha = 0;
-      currentTitle = event.spot.name || 'Architectural Tour';
-      return;
-    }
-    if (event.type === 'pan') {
-      currentTitle = event.spot.name;
-      event.fromYaw = controller.yaw;
-      event.fromPitch = controller.pitch;
-      event.fromPosition = controller.footPos.clone();
-      event.toPose = { ...event.spot, yaw: event.targetYaw };
-      return;
-    }
-    if (event.type === 'travel') {
-      event.fromPose = {
-        x: controller.footPos.x,
-        y: controller.footPos.y,
-        z: controller.footPos.z,
-        yaw: controller.yaw,
-        pitch: controller.pitch
-      };
-      event.toPose = event.pose;
-      if (!preflight) {
-        const s = controller.registry.worldScale || 1;
-        const dist = Math.hypot(
-          (event.toPose.x - event.fromPose.x) * s,
-          (event.toPose.y - event.fromPose.y) * s,
-          (event.toPose.z - event.fromPose.z) * s
-        );
-        event.duration = Math.max(0.8, dist / 1.7);
-      }
-    }
-  }
-
-  function finishTimeline(error = '') {
-    active = false;
-    if (error) rejectTimeline?.(new Error(error));
-    else resolveTimeline?.();
-    resolveTimeline = null;
-    rejectTimeline = null;
-  }
-
-  function runTimeline(isPreflight, isWarmup = false) {
-    return new Promise((resolve, reject) => {
-      preflight = isPreflight;
-      warmup = isWarmup;
-      timeline = makeTimeline(isPreflight);
-      eventIndex = 0;
-      activeEvent = null;
-      fadeAlpha = 0;
-      active = true;
-      resolveTimeline = resolve;
-      rejectTimeline = reject;
-      startEvent(timeline[0]);
-    });
-  }
-
-  function playAmbientMusic() {
+  function startAmbientMusic() {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) throw new Error('Audio recording is not supported by this browser.');
-    audioContext = new AudioCtor();
-    audioDestination = audioContext.createMediaStreamDestination();
-    const master = audioContext.createGain();
-    master.gain.value = 0.22;
-    const filter = audioContext.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 1200;
-    const compressor = audioContext.createDynamicsCompressor();
-    compressor.threshold.value = -28;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 3;
-    compressor.attack.value = 0.35;
-    compressor.release.value = 0.7;
-    master.connect(filter);
-    filter.connect(compressor);
-    compressor.connect(audioDestination);
+    if (!AudioCtor) return null;
+    try {
+      audioContext = new AudioCtor();
+      audioDestination = audioContext.createMediaStreamDestination();
+      const master = audioContext.createGain();
+      master.gain.value = 0.2;
+      const filter = audioContext.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1150;
+      master.connect(filter);
+      filter.connect(audioDestination);
 
-    const progression = [
-      [130.81, 164.81, 196.0, 246.94],
-      [110.0, 130.81, 164.81, 196.0],
-      [87.31, 110.0, 130.81, 174.61],
-      [98.0, 123.47, 146.83, 196.0]
-    ];
-    let chordIndex = 0;
-    const scheduleChord = () => {
-      if (!audioContext || audioContext.state === 'closed') return;
-      const now = audioContext.currentTime;
-      const chord = progression[chordIndex];
-      for (let index = 0; index < chord.length; index++) {
-        const frequency = chord[index];
-        const oscillator = audioContext.createOscillator();
-        const envelope = audioContext.createGain();
-        oscillator.type = index < 2 ? 'sine' : 'triangle';
-        oscillator.frequency.value = frequency;
-        envelope.gain.setValueAtTime(0.0001, now);
-        envelope.gain.exponentialRampToValueAtTime(index === 0 ? 0.035 : 0.018, now + 1.1);
-        envelope.gain.setValueAtTime(index === 0 ? 0.035 : 0.018, now + 4.3);
-        envelope.gain.exponentialRampToValueAtTime(0.0001, now + 5.8);
-        oscillator.connect(envelope);
-        envelope.connect(master);
-        oscillator.start(now);
-        oscillator.stop(now + 5.9);
-      }
-      chordIndex = (chordIndex + 1) % progression.length;
-    };
-    scheduleChord();
-    musicTimer = window.setInterval(scheduleChord, 5200);
+      const progression = [
+        [130.81, 164.81, 196.0, 246.94],
+        [110.0, 130.81, 164.81, 196.0],
+        [87.31, 110.0, 130.81, 174.61],
+        [98.0, 123.47, 146.83, 196.0]
+      ];
+      let chordIndex = 0;
+      const scheduleChord = () => {
+        if (!audioContext || audioContext.state === 'closed') return;
+        const now = audioContext.currentTime;
+        const chord = progression[chordIndex];
+        for (let i = 0; i < chord.length; i++) {
+          const osc = audioContext.createOscillator();
+          const env = audioContext.createGain();
+          osc.type = i < 2 ? 'sine' : 'triangle';
+          osc.frequency.value = chord[i];
+          env.gain.setValueAtTime(0.0001, now);
+          env.gain.exponentialRampToValueAtTime(i === 0 ? 0.032 : 0.016, now + 1.2);
+          env.gain.setValueAtTime(i === 0 ? 0.032 : 0.016, now + 4.4);
+          env.gain.exponentialRampToValueAtTime(0.0001, now + 5.9);
+          osc.connect(env);
+          env.connect(master);
+          osc.start(now);
+          osc.stop(now + 6.0);
+        }
+        chordIndex = (chordIndex + 1) % progression.length;
+      };
+      scheduleChord();
+      musicTimer = window.setInterval(scheduleChord, 5200);
+      return audioContext.resume().catch(() => null);
+    } catch {
+      clearMusic();
+      return null;
+    }
   }
 
   function clearMusic() {
     if (musicTimer) window.clearInterval(musicTimer);
     musicTimer = null;
-    if (audioContext && audioContext.state !== 'closed') audioContext.close();
+    if (audioContext && audioContext.state !== 'closed') {
+      audioContext.close().catch(() => {});
+    }
     audioContext = null;
     audioDestination = null;
   }
 
-  function captureStream() {
-    if (!captureCanvas.captureStream) throw new Error('This browser cannot capture the walkthrough canvas.');
-    const canvasStream = captureCanvas.captureStream(TOUR_FRAME_RATE);
-    const tracks = [...canvasStream.getVideoTracks(), ...audioDestination.stream.getAudioTracks()];
-    return new MediaStream(tracks);
+  function openNearbyDoors() {
+    for (const door of controller.registry.doors) {
+      const dx = door.position.x - controller.footPos.x;
+      const dy = door.position.y - (controller.footPos.y + scale);
+      const dz = door.position.z - controller.footPos.z;
+      if (dx * dx + dy * dy + dz * dz < (3.4 * scale) ** 2) {
+        door.setOpen(true);
+      }
+    }
+  }
+
+  function applyLookTarget(fromPos, lookTarget, dt, instant = false) {
+    tmpMat.lookAt(fromPos, lookTarget, up);
+    targetQuat.setFromRotationMatrix(tmpMat);
+    if (instant) {
+      camera.quaternion.copy(targetQuat);
+    } else {
+      const blend = 1 - Math.exp(-3.4 * dt);
+      camera.quaternion.slerp(targetQuat, blend);
+    }
+  }
+
+  function syncControllerPose() {
+    controller.footPos.set(
+      camera.position.x,
+      camera.position.y - controller.eyeHeight,
+      camera.position.z
+    );
   }
 
   function drawCaptureFrame() {
     if (!recording || !captureContext) return;
     captureContext.clearRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
     captureContext.drawImage(canvas, 0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+
     if (currentTitle) {
-      const gradient = captureContext.createLinearGradient(0, OUTPUT_HEIGHT - 116, 0, OUTPUT_HEIGHT);
-      gradient.addColorStop(0, 'rgba(4, 6, 10, 0)');
-      gradient.addColorStop(1, 'rgba(4, 6, 10, 0.76)');
+      const gradient = captureContext.createLinearGradient(0, OUTPUT_HEIGHT - 128, 0, OUTPUT_HEIGHT);
+      gradient.addColorStop(0, 'rgba(6, 8, 12, 0)');
+      gradient.addColorStop(1, 'rgba(6, 8, 12, 0.72)');
       captureContext.fillStyle = gradient;
-      captureContext.fillRect(0, OUTPUT_HEIGHT - 116, OUTPUT_WIDTH, 116);
+      captureContext.fillRect(0, OUTPUT_HEIGHT - 128, OUTPUT_WIDTH, 128);
+
       captureContext.fillStyle = 'rgba(235, 211, 171, 0.92)';
       captureContext.font = '600 18px Arial, sans-serif';
-      captureContext.letterSpacing = '3px';
-      captureContext.fillText('VILLA LUMIÈRE  /  ARCHITECTURAL TOUR', 64, OUTPUT_HEIGHT - 56);
+      captureContext.fillText(`VILLA LUMIÈRE  ·  ${MOOD_LABELS[activeMood] || 'Golden Hour'}`, 56, OUTPUT_HEIGHT - 64);
+
       captureContext.fillStyle = '#ffffff';
-      captureContext.font = '500 28px Georgia, serif';
-      captureContext.letterSpacing = '0px';
-      captureContext.fillText(currentTitle, 64, OUTPUT_HEIGHT - 22);
-    }
-    if (fadeAlpha > 0) {
-      captureContext.fillStyle = `rgba(0, 0, 0, ${Math.min(1, fadeAlpha)})`;
-      captureContext.fillRect(0, 0, OUTPUT_WIDTH, OUTPUT_HEIGHT);
+      captureContext.font = '500 32px Georgia, serif';
+      captureContext.fillText(currentTitle, 56, OUTPUT_HEIGHT - 24);
     }
   }
 
-  function downloadBlob(blob) {
+  function downloadBlob(blob, extension) {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'villa-lumiere-cinematic-tour.webm';
+    link.download = `villa-lumiere-walkthrough.${extension}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
-  async function saveRecording(blob) {
-    downloadBlob(blob);
-  }
+  function restore() {
+    if (previousMood) setLightingMode?.(previousMood, 0);
+    previousMood = null;
 
-  function stopRecorder() {
-    return new Promise((resolve) => {
-      if (!recorder || recorder.state === 'inactive') return resolve(null);
-      recorder.addEventListener('stop', () => resolve(null), { once: true });
-      recorder.stop();
-    });
-  }
-
-  function startRecorder() {
-    const stream = captureStream();
-    const mimeType = [
-      'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=vp9,opus',
-      'video/webm'
-    ].find((type) => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) throw new Error('This browser cannot encode a WebM video.');
-
-    const chunks = [];
-    recorder = new MediaRecorder(stream, {
-      mimeType,
-      videoBitsPerSecond: 4_500_000,
-      audioBitsPerSecond: 192_000
-    });
-    recorder.addEventListener('dataavailable', (event) => {
-      if (event.data?.size) chunks.push(event.data);
-    });
-    recorder.start(1000);
-    recording = true;
-    return async (shouldSave) => {
-      recording = false;
-      await stopRecorder();
-      stream.getTracks().forEach((track) => track.stop());
-      if (!shouldSave) return null;
-      return new Blob(chunks, { type: mimeType });
-    };
-  }
-
-  function update(dt) {
-    if (!active || !activeEvent) {
-      if (recording) totalFrames++;
-      return;
+    for (const entry of previousDoorStates) {
+      entry.door.setOpen(entry.isOpen);
     }
-    const safeDt = Math.min(dt, 0.1);
-    if (recording || (preflight && !warmup)) {
-      totalFrames++;
-      if (dt > 0.1) longFrames++;
-      if (dt > 0.18) performanceStalls++;
-      else performanceStalls = Math.max(0, performanceStalls - 1);
-      if (performanceStalls >= 4) {
-        abortReason = preflight
-          ? 'The route check detected repeated slow frames. No video was recorded.'
-          : 'The recording paused repeatedly during playback, so it was stopped and discarded.';
-        finishTimeline(abortReason);
-        return;
-      }
+    previousDoorStates = [];
+
+    controller.cinematicOverride = false;
+    setRenderQuality(false);
+
+    if (previousState) {
+      controller.footPos.copy(previousState.footPos);
+      controller.yaw = previousState.yaw;
+      controller.pitch = previousState.pitch;
+      controller.velY = 0;
+      controller.onGround = true;
+      controller.syncCamera();
+      previousState = null;
     }
 
-    eventElapsed += safeDt;
-    const t = Math.min(1, eventElapsed / activeEvent.duration);
-    const eased = easeInOut(t);
-    if (activeEvent.type === 'mood') {
-      fadeAlpha = 1 - eased;
-    } else if (activeEvent.type === 'cut') {
-      if (t >= 0.32 && !activeEvent.applied) {
-        setPose(controller, activeEvent.spot);
-        activeEvent.applied = true;
-      }
-      fadeAlpha = t < 0.32 ? t / 0.32 : t > 0.68 ? (1 - t) / 0.32 : 1;
-    } else if (activeEvent.type === 'pan') {
-      controller.yaw = activeEvent.fromYaw + shortestAngle(activeEvent.fromYaw, activeEvent.toPose.yaw) * eased;
-      controller.pitch = activeEvent.fromPitch + (activeEvent.toPose.pitch - activeEvent.fromPitch) * eased;
-      const s = controller.registry.worldScale || 1;
-      const offset = Math.sin(eased * Math.PI) * 0.08 * s;
-      controller.footPos.set(
-        activeEvent.fromPosition.x - Math.sin(controller.yaw) * offset,
-        activeEvent.fromPosition.y,
-        activeEvent.fromPosition.z - Math.cos(controller.yaw) * offset
+    canvas.classList.remove('cinematic-canvas');
+    document.body.classList.remove('cinematic-recording');
+  }
+
+  async function finish(shouldSave, statusMessage = '') {
+    if (finishing) return;
+    finishing = true;
+    active = false;
+    recording = false;
+
+    if (recorder && recorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        stopResolve = resolve;
+        recorder.stop();
+      });
+    }
+    stream?.getTracks().forEach((track) => track.stop());
+    stream = null;
+    clearMusic();
+
+    const mimeType = recorder?.mimeType || 'video/webm';
+    const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const blob = shouldSave && chunks.length ? new Blob(chunks, { type: mimeType }) : null;
+    chunks = [];
+    recorder = null;
+    stopResolve = null;
+
+    restore();
+    finishing = false;
+
+    if (blob?.size) {
+      downloadBlob(blob, extension);
+      report(
+        `Recording saved: ${OUTPUT_WIDTH}×${OUTPUT_HEIGHT} at ${TOUR_FRAME_RATE} fps (${Math.round(totalDuration)}s smooth walkthrough).`,
+        1
       );
-      fadeAlpha = 0;
-    } else if (activeEvent.type === 'travel') {
-      const from = activeEvent.fromPose;
-      const to = activeEvent.toPose;
-      const s = controller.registry.worldScale || 1;
-      controller.footPos.set(
-        (from.x + (to.x - from.x) * eased) * s,
-        (from.y + (to.y - from.y) * eased) * s,
-        (from.z + (to.z - from.z) * eased) * s
-      );
-      controller.yaw = from.yaw + shortestAngle(from.yaw, to.yaw) * eased;
-      controller.pitch = from.pitch + (to.pitch - from.pitch) * eased;
-      openDoorsNearCamera();
-      fadeAlpha = 0;
-    }
-    controller.syncCamera();
-
-    if (t >= 1) {
-      eventIndex++;
-      if (eventIndex >= timeline.length) {
-        if (preflight && totalFrames > 120 && longFrames / totalFrames > 0.035) {
-          finishTimeline('The route check detected repeated slow frames. No video was recorded.');
-          return;
-        }
-        finishTimeline();
-      } else {
-        startEvent(timeline[eventIndex]);
-        if ((recording || preflight) && totalFrames > 120 && longFrames / totalFrames > 0.035) {
-          abortReason = 'The preview detected repeated slow frames, so the recording was stopped and discarded.';
-          finishTimeline(abortReason);
-        }
-      }
+    } else if (statusMessage) {
+      report(statusMessage, 0);
     }
   }
 
   async function start() {
-    if (active || recording) return;
-    abortReason = '';
-    performanceStalls = 0;
-    longFrames = 0;
-    totalFrames = 0;
+    if (active || recording || finishing || controller.cinematicOverride) return;
 
-    const issues = validateTourStops();
-    if (issues.length) {
-      report(`Preflight found a route inconsistency: ${issues.join('; ')}`);
-      return;
-    }
     if (renderer.getContext().isContextLost()) {
       report('The 3D graphics context is unavailable. No recording was started.');
       return;
     }
-    if (typeof MediaRecorder === 'undefined') {
+    if (typeof MediaRecorder === 'undefined' || !captureCanvas.captureStream) {
       report('Video recording is not supported in this browser.');
       return;
     }
+    const mimeType = selectRecordingMimeType();
+    if (!mimeType) {
+      report('Recording stopped. No compatible video encoder is available in this browser.');
+      return;
+    }
 
-    let finishRecording = null;
-    let enteredFullscreen = false;
+    const issues = validateStops();
+    if (issues.length) {
+      report(`Recording stopped. Walkthrough route check failed: ${issues.join('; ')}`);
+      return;
+    }
+
+    segments = buildSegments();
+    totalDuration = segments.reduce((sum, seg) => sum + seg.duration, 0);
+    elapsedTotal = 0;
+    segmentIndex = 0;
+    segmentElapsed = 0;
+    visitMoodApplied = false;
+    midMoodApplied = false;
+
     try {
-      // The record button supplies the browser gesture required for fullscreen.
-      const fullscreenRequest = document.documentElement.requestFullscreen?.().catch(() => null);
-      if (fullscreenRequest) {
-        await fullscreenRequest;
-        enteredFullscreen = document.fullscreenElement === document.documentElement;
-      }
-      setRenderQuality(true);
+      previousState = {
+        footPos: controller.footPos.clone(),
+        yaw: controller.yaw,
+        pitch: controller.pitch
+      };
+      previousDoorStates = controller.registry.doors.map((door) => ({ door, isOpen: door.isOpen }));
+      for (const entry of previousDoorStates) entry.door.setOpen(true);
+
+      if (document.pointerLockElement) document.exitPointerLock?.();
       canvas.classList.add('cinematic-canvas');
       document.body.classList.add('cinematic-recording');
       controller.cinematicOverride = true;
-      report('Checking the full route before recording…');
-      setPose(controller, spotById.get('ext-front'));
-      await playAmbientMusic();
-      await audioContext.resume();
-      report('Warming the rooms and materials before the smoothness check…');
-      await runTimeline(true, true);
-      performanceStalls = 0;
-      longFrames = 0;
-      totalFrames = 0;
-      setPose(controller, spotById.get('ext-front'));
-      setLightingMode('golden');
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await runTimeline(true);
-      if (renderer.getContext().isContextLost()) throw new Error('The 3D graphics context was lost during route check.');
+      setRenderQuality(true);
 
-      // Keep route preflight timing out of the actual capture quality score.
-      performanceStalls = 0;
-      longFrames = 0;
-      totalFrames = 0;
-      setPose(controller, spotById.get('ext-front'));
-      setLightingMode('golden');
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      finishRecording = startRecorder();
-      report('Recording the cinematic walkthrough…');
-      await runTimeline(false);
-      const blob = await finishRecording(!abortReason);
-      clearMusic();
-      controller.cinematicOverride = false;
-      setRenderQuality(false);
-      canvas.classList.remove('cinematic-canvas');
-      document.body.classList.remove('cinematic-recording');
-      if (enteredFullscreen && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-      if (abortReason) {
-        report(abortReason);
-        return;
+      activeMood = WALKTHROUGH_STOPS[0].mood;
+      previousMood = setLightingMode?.(activeMood, 0) ?? 'golden';
+      currentTitle = WALKTHROUGH_STOPS[0].label;
+
+      const startWorld = toWorldPoint(START_POSITION, scale, controller.eyeHeight);
+      const startLook = toWorldPoint(WALKTHROUGH_STOPS[0].lookAt, scale);
+      camera.position.copy(startWorld);
+      applyLookTarget(startWorld, startLook, 0, true);
+      syncControllerPose();
+
+      await startAmbientMusic();
+      // Let 4 frames settle at recording resolution before capturing frame 0.
+      for (let f = 0; f < 4; f++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
       }
-      await saveRecording(blob);
-      report(`Recording saved: ${OUTPUT_WIDTH}×${OUTPUT_HEIGHT} at ${TOUR_FRAME_RATE} fps, with original ambient music.`);
+
+      const videoStream = captureCanvas.captureStream(TOUR_FRAME_RATE);
+      const tracks = audioDestination
+        ? [...videoStream.getVideoTracks(), ...audioDestination.stream.getAudioTracks()]
+        : videoStream.getVideoTracks();
+      stream = new MediaStream(tracks);
+
+      chunks = [];
+      recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: VIDEO_BITRATE,
+        audioBitsPerSecond: AUDIO_BITRATE
+      });
+      recorder.addEventListener('dataavailable', (event) => {
+        if (event.data?.size) chunks.push(event.data);
+      });
+      recorder.addEventListener('stop', () => stopResolve?.(), { once: true });
+      recorder.start(1000);
+
+      active = true;
+      recording = true;
+      report(`Recording smooth walkthrough (~${Math.round(totalDuration)}s)…`, 0);
     } catch (error) {
-      const wasCancelled = error?.name === 'AbortError';
-      if (finishRecording) await finishRecording(false).catch(() => null);
-      clearMusic();
-      controller.cinematicOverride = false;
-      setRenderQuality(false);
-      canvas.classList.remove('cinematic-canvas');
-      document.body.classList.remove('cinematic-recording');
-      if (enteredFullscreen && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-      report(wasCancelled ? 'Recording cancelled. No video was saved.' : `Recording stopped. No video was saved. ${error?.message || ''}`);
+      await finish(false, `Recording stopped. ${error?.message || 'Unable to start capture.'}`);
+    }
+  }
+
+  function update(dt) {
+    if (!active || finishing) return;
+
+    const safeDt = Math.min(Math.max(dt, 0.001), MAX_FRAME_DT);
+    const segment = segments[segmentIndex];
+    if (!segment) {
+      void finish(true);
+      return;
+    }
+
+    segmentElapsed += safeDt;
+    elapsedTotal += safeDt;
+    const progress = Math.min(1, segmentElapsed / segment.duration);
+
+    if (segment.type === 'travel') {
+      const eased = easeInOutSine(progress);
+      segment.path.getPointAt(eased, camera.position);
+      currentTitle = `Walking to ${segment.label}`;
+
+      if (progress < 0.2) {
+        const blend = easeInOutSine(progress / 0.2);
+        segment.path.getPointAt(Math.min(1, eased + 0.08), tmpLookAhead);
+        tmpTarget.copy(segment.startLookAt).lerp(tmpLookAhead, blend);
+      } else if (progress > 0.78) {
+        const blend = easeInOutSine((progress - 0.78) / 0.22);
+        segment.path.getPointAt(Math.min(1, eased + 0.08), tmpLookAhead);
+        tmpTarget.copy(tmpLookAhead).lerp(segment.endLookAt, blend);
+      } else {
+        segment.path.getPointAt(Math.min(1, eased + 0.08), tmpTarget);
+      }
+      applyLookTarget(camera.position, tmpTarget, safeDt);
+    } else {
+      const { stop } = segment;
+      currentTitle = stop.label;
+
+      if (!visitMoodApplied) {
+        visitMoodApplied = true;
+        midMoodApplied = false;
+        if (stop.mood !== activeMood) {
+          activeMood = stop.mood;
+          setLightingMode?.(activeMood, MOOD_FADE_SECONDS);
+        }
+      }
+      if (stop.midMood && !midMoodApplied && progress >= 0.45) {
+        midMoodApplied = true;
+        if (stop.midMood !== activeMood) {
+          activeMood = stop.midMood;
+          setLightingMode?.(activeMood, MOOD_FADE_SECONDS);
+        }
+      }
+
+      // Gentle zero-jerk pan sweep across the room during the 5-10s stay.
+      const panEnvelope = Math.sin(progress * Math.PI);
+      const panOffset = panEnvelope * Math.sin(progress * Math.PI * 2) * stop.panAngle;
+      const swayOffset = Math.sin(progress * Math.PI * 2) * 0.05 * scale * panEnvelope;
+
+      camera.position.copy(segment.position);
+      camera.position.y += Math.sin(progress * Math.PI * 2) * 0.015;
+      tmpDir.copy(segment.lookAt).sub(segment.position).applyAxisAngle(up, panOffset);
+      camera.position.x -= Math.sin(panOffset) * swayOffset * 0.25;
+      tmpTarget.copy(camera.position).add(tmpDir);
+      applyLookTarget(camera.position, tmpTarget, safeDt);
+    }
+
+    syncControllerPose();
+    openNearbyDoors();
+
+    const overallProgress = totalDuration > 0 ? Math.min(1, elapsedTotal / totalDuration) : 0;
+    report(`Recording: ${currentTitle} (${MOOD_LABELS[activeMood]})`, overallProgress);
+
+    if (progress >= 1) {
+      segmentIndex++;
+      segmentElapsed = 0;
+      visitMoodApplied = false;
+      midMoodApplied = false;
+      if (segmentIndex >= segments.length) {
+        void finish(true);
+      }
     }
   }
 
   function captureFrame() {
     if (!recording) return;
     if (renderer.getContext().isContextLost()) {
-      abortReason = 'The 3D graphics context was lost, so the recording was discarded.';
-      finishTimeline(abortReason);
+      void finish(false, 'The 3D graphics context was lost, so the recording was discarded.');
       return;
     }
     drawCaptureFrame();
   }
 
   function cancel() {
-    abortReason = 'Recording cancelled. No video was saved.';
-    if (active) finishTimeline(abortReason);
+    if (!active && !recording) return;
+    void finish(false, 'Recording cancelled. No video was saved.');
   }
 
-  return { start, update, captureFrame, cancel };
+  return { start, update, captureFrame, cancel, isActive: () => active };
 }

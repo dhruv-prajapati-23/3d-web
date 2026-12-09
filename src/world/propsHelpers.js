@@ -1124,9 +1124,10 @@ function addCeilingSpot(parent, x, yLocal, z, mats, square = false) {
   }
 }
 
-export function addModernFan(parent, x, yLocal, z, mats, bladeMat = mats.matteBlack, hubMat = mats.brushedGold, registry = null) {
+export function addModernFan(parent, x, yLocal, z, mats, bladeMat = mats.matteBlack, hubMat = mats.brushedGold, registry = null, scale = 1) {
   const fg = new THREE.Group();
   fg.position.set(x, yLocal, z);
+  if (scale !== 1) fg.scale.setScalar(scale);
   parent.add(fg);
 
   const canopy = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.075, 0.04, 24), hubMat);

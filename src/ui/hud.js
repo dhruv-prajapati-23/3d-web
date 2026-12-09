@@ -1,7 +1,7 @@
 import { TOUR_SPOTS } from '../player/firstPersonController.js';
 import { getRoomLabel } from '../world/collisionSystem.js';
 
-export function setupHUD(controller, onLightingModeChange, onStartCinematic, onCancelCinematic) {
+export function setupHUD(controller, onLightingModeChange, onCancelCinematic) {
   const welcomeOverlay = document.getElementById('welcome-overlay');
   const btnEnterFps = document.getElementById('btn-enter-fps');
   const btnBrowseRooms = document.getElementById('btn-browse-rooms');
@@ -15,7 +15,6 @@ export function setupHUD(controller, onLightingModeChange, onStartCinematic, onC
   const btnAutoDoors = document.getElementById('btn-auto-doors');
   const lightingSwitcher = document.getElementById('lighting-switcher');
   const minimapCanvas = document.getElementById('minimap-canvas');
-  const btnCinematicTour = document.getElementById('btn-cinematic-tour');
   const btnStopCinematic = document.getElementById('btn-stop-cinematic');
   const cinematicStatus = document.getElementById('cinematic-status');
   const cinematicStatusText = document.getElementById('cinematic-status-text');
@@ -91,12 +90,6 @@ export function setupHUD(controller, onLightingModeChange, onStartCinematic, onC
     });
   });
 
-  btnCinematicTour.addEventListener('click', () => {
-    btnCinematicTour.disabled = true;
-    btnStopCinematic.classList.remove('hidden');
-    cinematicStatus.classList.remove('hidden');
-    onStartCinematic?.();
-  });
   btnStopCinematic.addEventListener('click', () => {
     onCancelCinematic?.();
     btnStopCinematic.classList.add('hidden');
@@ -107,13 +100,12 @@ export function setupHUD(controller, onLightingModeChange, onStartCinematic, onC
     cinematicStatus.classList.toggle('hidden', !message);
     const finished = !message || /^(Recording saved|Recording stopped|Recording cancelled|Preflight found|The 3D graphics context|Video recording is not supported)/.test(message);
     if (finished) {
-      btnCinematicTour.disabled = false;
       btnStopCinematic.classList.add('hidden');
     } else {
       btnStopCinematic.classList.remove('hidden');
     }
-    btnCinematicTour.textContent = message?.startsWith('Recording saved') ? 'Record Again' : 'Record Cinematic Tour';
     if (progress !== null) cinematicStatus.dataset.progress = String(progress);
+    else delete cinematicStatus.dataset.progress;
   }
 
   function setInteractHint(label) {
