@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Villa Lumière — 3D Architectural First-Person Walkthrough</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas"></canvas>
+
+      <!-- Center Crosshair -->
+      <div id="crosshair" aria-hidden="true">
+        <div class="crosshair-dot"></div>
+      </div>
+
+      <!-- Top HUD Bar -->
+      <header id="hud-top">
+        <div class="hud-brand">
+          <span class="brand-badge">3D WALKTHROUGH</span>
+          <div class="brand-title">Villa Lumière</div>
+          <div id="room-indicator" class="room-pill">Exterior Front — Golden Hour</div>
+        </div>
+
+        <div class="hud-actions">
+          <div class="segmented-control" id="lighting-switcher" title="Switch Time of Day">
+            <button type="button" data-mode="golden" class="active">Golden Hour</button>
+            <button type="button" data-mode="day">Daylight</button>
+            <button type="button" data-mode="night">Night LED</button>
+          </div>
+          <button type="button" id="btn-auto-doors" class="hud-btn active" title="Auto-open doors on approach">
+            Auto-Doors: ON
+          </button>
+          <button type="button" id="btn-tour-toggle" class="hud-btn">
+            Rooms & Floorplan
+          </button>
+          <button type="button" id="btn-cinematic-tour" class="hud-btn cinematic-btn">
+            Record Cinematic Tour
+          </button>
+        </div>
+      </header>
+
+      <!-- Interaction Prompt -->
+      <div id="interact-prompt" class="hidden">
+        <span class="key-badge">E</span>
+        <span id="interact-text">Open Door</span>
+      </div>
+
+      <!-- Room Tour & Mini Floorplan Drawer -->
+      <aside id="tour-drawer" class="hidden">
+        <div class="drawer-header">
+          <div>
+            <h3>Architectural Tour</h3>
+            <p>Click any zone to walk or teleport directly</p>
+          </div>
+          <button type="button" id="btn-close-tour" aria-label="Close panel">✕</button>
+        </div>
+
+        <div class="tour-section">
+          <div class="tour-label">Exterior & Views</div>
+          <div class="tour-grid" id="tour-exterior"></div>
+        </div>
+
+        <div class="tour-section">
+          <div class="tour-label">Ground Floor</div>
+          <div class="tour-grid" id="tour-floor1"></div>
+        </div>
+
+        <div class="tour-section">
+          <div class="tour-label">First Floor &amp; Roof Terrace</div>
+          <div class="tour-grid" id="tour-floor2"></div>
+        </div>
+
+        <div class="minimap-wrap">
+          <div class="tour-label">Live Position Blueprint</div>
+          <canvas id="minimap-canvas" width="280" height="220"></canvas>
+        </div>
+      </aside>
+
+      <!-- Bottom Controls Hint -->
+      <footer id="hud-bottom">
+        <div class="controls-strip">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+          <span><kbd>Mouse</kbd> / Drag Look</span>
+          <span><kbd>Shift</kbd> Sprint</span>
+          <span><kbd>Space</kbd> Jump</span>
+          <span><kbd>E</kbd> Interact</span>
+          <span><kbd>M</kbd> Rooms</span>
+          <span><kbd>Esc</kbd> Release Cursor</span>
+        </div>
+      </footer>
+
+      <div id="cinematic-status" class="cinematic-status hidden" role="status" aria-live="polite">
+        <span id="cinematic-status-text"></span>
+        <button type="button" id="btn-stop-cinematic" class="hud-btn stop-cinematic-btn hidden">Stop &amp; Discard</button>
+      </div>
+
+      <!-- Welcome / Start Overlay -->
+      <div id="welcome-overlay">
+        <div class="welcome-card">
+          <div class="welcome-kicker">LUXURY RESIDENCE · 3D ARCHITECTURAL WALKTHROUGH</div>
+          <h1>Villa Lumière</h1>
+          <p class="welcome-sub">
+            Explore the 2-story custom architectural residence in First-Person 3D:
+          </p>
+          <div class="spec-grid">
+            <div class="spec-item">
+              <strong>Ground Floor</strong>
+              <span>Front Entrance Verandah, Drawing Room, Kitchen &amp; Dining, Terracotta Bedroom Suite, Spa Bathroom, Side Car Parking &amp; Wash Area</span>
+            </div>
+            <div class="spec-item">
+              <strong>First Floor &amp; Terrace</strong>
+              <span>Two Designer Master Suites with Walk-in Dressing &amp; Attached Spa Baths, Front Lounge Balcony, Accessible Roof Lounge &amp; Sky Deck</span>
+            </div>
+          </div>
+          <div class="welcome-buttons">
+            <button type="button" id="btn-enter-fps" class="btn-primary">
+              Enter First-Person Walkthrough
+            </button>
+            <button type="button" id="btn-browse-rooms" class="btn-secondary">
+              Free Mouse / Room Tour
+            </button>
+          </div>
+          <div class="welcome-tip">
+            Tip: Walk up the glowing marble stairs to explore the 2nd floor, or press <kbd>M</kbd> anytime to jump between rooms.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
