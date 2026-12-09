@@ -386,8 +386,8 @@ export function buildFloor1(scene, mats, registry) {
       northWindow: { x: 2.8, width: 0.9, bottom: 2.1, top: 2.85 }
     }
   );
-  buildFramedArt(root, 0.85, yFloor + 1.5, -4.24, 0, 0.54, 0.72, mats.abstractArtWarm[4], mats, { includeLight: false });
-  buildWallSconce(root, 0.85, yFloor, -4.24, 0, mats, 'ringLine', 2.08);
+  buildFramedArt(root, 0.62, yFloor + 1.5, -4.24, 0, 0.54, 0.72, mats.abstractArtWarm[4], mats, { includeLight: false });
+  buildWallSconce(root, 0.62, yFloor, -4.24, 0, mats, 'ringLine', 2.08);
   buildPlant(root, 0.96, yFloor, -3.96, mats, 0.52, mats.warmRattan, 'snake');
   buildUTurnStaircase(root, { yStart: yFloor, yMid: 1.925, yTop: 3.55, connectToGuardrailZ: -0.24 }, mats, registry);
 
